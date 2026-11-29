@@ -172,6 +172,26 @@ enum SelfTest {
         ui.selection = []
         pump(0.8)
         window.close()
+
+        // Views AppKit hosts directly (table cells, grid cards, menus) must not need
+        // environment objects: render them in bare hosts with no environment at all.
+        if let sample = store.files.first {
+            let bare = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+            let stack = VStack {
+                ThumbnailView(file: sample, size: 28)
+                FileCard(file: sample, selected: true)
+                KindBadge(kind: sample.kind)
+                StatusPill(status: sample.status)
+                FileContextMenu(ids: [sample.id], undoManager: nil, store: store, ui: ui)
+            }
+            bare.contentView = NSHostingView(rootView: stack.preferredColorScheme(.dark))
+            bare.orderFrontRegardless()
+            bare.contentView?.layoutSubtreeIfNeeded()
+            pump(1.0)
+            bare.close()
+            check(true, "UI: cell views render without environment objects")
+        }
     }
 
     // MARK: Fixtures

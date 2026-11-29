@@ -7,7 +7,7 @@ import AppKit
 struct ThumbnailView: View {
     let file: PrintFile
     var size: CGFloat? = nil
-    @EnvironmentObject private var store: LibraryStore
+    private let thumbnails = ThumbnailService.shared
     @State private var image: NSImage?
 
     var body: some View {
@@ -25,9 +25,9 @@ struct ThumbnailView: View {
         }
         .frame(width: size, height: size)
         .frame(maxWidth: size == nil ? .infinity : nil, maxHeight: size == nil ? .infinity : nil)
-        .task(id: store.thumbnails.key(for: file)) {
-            image = store.thumbnails.cached(file)
-            if image == nil { image = await store.thumbnails.thumbnail(for: file) }
+        .task(id: thumbnails.key(for: file)) {
+            image = thumbnails.cached(file)
+            if image == nil { image = await thumbnails.thumbnail(for: file) }
         }
     }
 }
@@ -76,7 +76,7 @@ struct ModelViewer: View {
     let file: PrintFile
     let style: RenderStyle
     let autoRotate: Bool
-    @EnvironmentObject private var store: LibraryStore
+    var onStats: (UUID, MeshStats) -> Void = { _, _ in }
     @State private var model: LoadedModel?
     @State private var failure: String?
 
@@ -117,7 +117,7 @@ struct ModelViewer: View {
             switch result {
             case .success(let loaded):
                 model = loaded
-                store.setMeshStats(id, loaded.stats)
+                onStats(id, loaded.stats)
             case .failure(let error):
                 failure = error.localizedDescription.uppercased()
             }

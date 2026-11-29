@@ -117,7 +117,9 @@ struct FileDossier: View {
                 ZStack {
                     RadialGradient(colors: [Theme.cyan.opacity(0.08), .clear], center: .center, startRadius: 10, endRadius: 220)
                     if let style = current.renderStyle, f.kind.hasMesh, !f.isMissing {
-                        ModelViewer(file: f, style: style, autoRotate: autoRotate)
+                        ModelViewer(file: f, style: style, autoRotate: autoRotate) { id, stats in
+                            store.setMeshStats(id, stats)
+                        }
                     } else {
                         ThumbnailView(file: f).padding(10)
                     }

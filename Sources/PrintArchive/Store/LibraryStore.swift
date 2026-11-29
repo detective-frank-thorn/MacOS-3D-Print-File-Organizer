@@ -21,7 +21,7 @@ final class LibraryStore: ObservableObject {
     @Published var message: String?
     @Published var errorMessage: String?
 
-    let thumbnails = ThumbnailService()
+    let thumbnails = ThumbnailService.shared
     let supportDir: URL
     private var storeURL: URL { supportDir.appendingPathComponent("library.json") }
     private var idIndex: [UUID: Int] = [:]
