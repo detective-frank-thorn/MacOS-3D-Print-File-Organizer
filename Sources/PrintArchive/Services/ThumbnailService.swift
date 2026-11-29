@@ -5,6 +5,10 @@ import QuickLookThumbnailing
 /// Memory + disk thumbnail cache. Renders meshes with SceneKit, pulls embedded
 /// previews out of 3MF / G-code / zip files, and falls back to Quick Look.
 final class ThumbnailService {
+    /// One cache for the whole app, reachable from views AppKit hosts directly
+    /// (table cells, menus) where SwiftUI environment objects may be absent.
+    static let shared = ThumbnailService()
+
     private let memory = NSCache<NSString, NSImage>()
     private let limiter = AsyncLimiter(limit: 3)
     let cacheDir: URL

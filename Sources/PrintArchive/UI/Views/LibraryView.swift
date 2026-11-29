@@ -149,6 +149,8 @@ struct FileTable: View {
     @EnvironmentObject private var ui: UIState
 
     var body: some View {
+        let store = self.store
+        let ui = self.ui
         Table(of: PrintFile.self, selection: $ui.selection, sortOrder: $ui.sortOrder) {
             TableColumn("") { (f: PrintFile) in
                 ThumbnailView(file: f, size: 28)
@@ -216,7 +218,7 @@ struct FileTable: View {
             }
         }
         .contextMenu(forSelectionType: PrintFile.ID.self) { ids in
-            FileContextMenu(ids: Array(ids), undoManager: undoManager)
+            FileContextMenu(ids: Array(ids), undoManager: undoManager, store: store, ui: ui)
         } primaryAction: { ids in
             store.open(Array(ids))
         }
@@ -224,6 +226,8 @@ struct FileTable: View {
         .scrollContentBackground(.hidden)
         .alternatingRowBackgrounds(.disabled)
         .background(Theme.void)
+        .environmentObject(store)
+        .environmentObject(ui)
     }
 }
 
@@ -247,12 +251,14 @@ struct FileGrid: View {
                             .onTapGesture { select(f) }
                             .onDrag { NSItemProvider(object: f.url as NSURL) }
                             .contextMenu {
-                                FileContextMenu(ids: ui.selection.contains(f.id) ? Array(ui.selection) : [f.id], undoManager: undoManager)
+                                FileContextMenu(ids: ui.selection.contains(f.id) ? Array(ui.selection) : [f.id], undoManager: undoManager, store: store, ui: ui)
                             }
                     }
                 }
                 .padding(16)
             }
+            .environmentObject(store)
+            .environmentObject(ui)
             HStack {
                 Spacer()
                 Image(systemName: "square.grid.3x3").font(.system(size: 9)).foregroundStyle(Theme.textDim)
@@ -327,11 +333,13 @@ struct FileCard: View {
 
 // MARK: - Context menu
 
+/// Menus are rendered by AppKit (NSMenu), so the store and UI state are passed in
+/// explicitly rather than read from the SwiftUI environment.
 struct FileContextMenu: View {
     let ids: [UUID]
     let undoManager: UndoManager?
-    @EnvironmentObject private var store: LibraryStore
-    @EnvironmentObject private var ui: UIState
+    @ObservedObject var store: LibraryStore
+    @ObservedObject var ui: UIState
 
     var body: some View {
         let files = ids.compactMap { store.file($0) }
