@@ -24,6 +24,7 @@ final class ThumbnailService {
         memory.object(forKey: key(for: file) as NSString)
     }
 
+    @MainActor
     func thumbnail(for file: PrintFile) async -> NSImage? {
         let k = key(for: file)
         if let image = memory.object(forKey: k as NSString) { return image }
