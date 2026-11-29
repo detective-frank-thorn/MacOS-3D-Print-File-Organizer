@@ -18,6 +18,13 @@ jobs:
         run: swift --version && xcodebuild -version
       - name: Build app bundle
         run: ./scripts/build-app.sh
+      - name: Self-test (parsers, rendering, undoable moves)
+        run: '"build/Print Archive.app/Contents/MacOS/PrintArchive" --selftest "$RUNNER_TEMP/selftest"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-renders-${{ matrix.os }}
+          path: ${{ runner.temp }}/selftest
       - name: Zip
         run: cd build && ditto -c -k --keepParent "Print Archive.app" PrintArchive-${{ matrix.os }}.zip
       - uses: actions/upload-artifact@v4

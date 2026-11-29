@@ -20,6 +20,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum Entry {
+    static func main() {
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--selftest") {
+            let outDir = args.count > i + 1 ? args[i + 1] : nil
+            exit(SelfTest.run(outputDir: outDir))
+        }
+        PrintArchiveApp.main()
+    }
+}
+
 struct PrintArchiveApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = LibraryStore()

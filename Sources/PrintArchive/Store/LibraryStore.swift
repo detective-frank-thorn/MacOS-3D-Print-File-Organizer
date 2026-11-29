@@ -31,13 +31,19 @@ final class LibraryStore: ObservableObject {
     private var loading = false
     private let saveQueue = DispatchQueue(label: "printarchive.save", qos: .utility)
 
-    init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PrintArchive", isDirectory: true)
+    init(autoScan: Bool = true) {
+        let base: URL
+        if let override = getenv("PRINTARCHIVE_SUPPORT_DIR").map({ String(cString: $0) }), !override.isEmpty {
+            base = URL(fileURLWithPath: override, isDirectory: true)
+        } else {
+            base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("PrintArchive", isDirectory: true)
+        }
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         supportDir = base
         load()
         externalApps = SlicerLauncher.installedApps()
+        guard autoScan else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             if UserDefaults.standard.object(forKey: "rescanOnLaunch") as? Bool ?? true {

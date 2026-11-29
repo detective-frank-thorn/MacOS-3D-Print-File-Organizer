@@ -47,8 +47,21 @@ enum ModelLoader {
 
     static func build(mesh: Mesh, zUp: Bool) -> LoadedModel {
         let geometryNode = SCNNode(geometry: geometry(mesh))
-        if zUp { geometryNode.eulerAngles.x = -CGFloat.pi / 2 } // print files are Z-up; SceneKit is Y-up
-        return normalized(inner: geometryNode, triangles: mesh.triangleCount)
+        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+        var hi = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+        for p in mesh.positions {
+            lo = simd_min(lo, p)
+            hi = simd_max(hi, p)
+        }
+        if zUp {
+            // Print files are Z-up; SceneKit is Y-up. Rotating -90° about X maps (x, y, z) → (x, z, -y).
+            geometryNode.eulerAngles.x = -CGFloat.pi / 2
+            let sceneLo = SIMD3<Float>(lo.x, lo.z, -hi.y)
+            let sceneHi = SIMD3<Float>(hi.x, hi.z, -lo.y)
+            lo = sceneLo
+            hi = sceneHi
+        }
+        return normalized(inner: geometryNode, lo: lo, hi: hi, triangles: mesh.triangleCount)
     }
 
     static func loadViaModelIO(url: URL) throws -> LoadedModel {
@@ -64,18 +77,19 @@ enum ModelLoader {
             node.geometry?.elements.forEach { triangles += $0.primitiveCount }
         }
         guard triangles > 0 else { throw LoaderError.empty }
-        return normalized(inner: inner, triangles: triangles)
+        let box = asset.boundingBox
+        return normalized(inner: inner, lo: box.minBounds, hi: box.maxBounds, triangles: triangles)
     }
 
     /// Wraps `inner` so the model sits centred on the floor at the origin.
-    private static func normalized(inner: SCNNode, triangles: Int) -> LoadedModel {
+    /// `lo`/`hi` are the model's bounds in scene (Y-up) space.
+    private static func normalized(inner: SCNNode, lo: SIMD3<Float>, hi: SIMD3<Float>, triangles: Int) -> LoadedModel {
         let wrapper = SCNNode()
         wrapper.addChildNode(inner)
-        let (minV, maxV) = wrapper.boundingBox
-        let cx = (minV.x + maxV.x) / 2
-        let cz = (minV.z + maxV.z) / 2
-        inner.position = SCNVector3(inner.position.x - cx, inner.position.y - minV.y, inner.position.z - cz)
-        let size = SIMD3<Float>(Float(maxV.x - minV.x), Float(maxV.y - minV.y), Float(maxV.z - minV.z))
+        let cx = (lo.x + hi.x) / 2
+        let cz = (lo.z + hi.z) / 2
+        inner.position = SCNVector3(CGFloat(-cx), CGFloat(-lo.y), CGFloat(-cz))
+        let size = simd_max(hi - lo, SIMD3<Float>(repeating: 0))
         return LoadedModel(node: wrapper, triangles: triangles, size: size)
     }
 
