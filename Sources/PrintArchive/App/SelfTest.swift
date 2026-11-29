@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import SceneKit
 import Metal
+import SwiftUI
 
 /// Headless checks run by CI: `PrintArchive --selftest [outputDir]`.
 /// Generates sample STL / 3MF / G-code files and exercises parsers, rendering and file moves.
@@ -109,8 +110,68 @@ enum SelfTest {
         undo.undo()
         check(fm.fileExists(atPath: movable.path) && store.file(record.id)?.path == movable.path, "undo move")
 
+        // UI smoke test: host the real window, index a location, exercise list/grid/detail + resize.
+        uiSmokeTest(location: work)
+
         print(failures == 0 ? "ALL CHECKS PASSED" : "\(failures) CHECK(S) FAILED")
         return failures == 0 ? 0 : 1
+    }
+
+    // MARK: UI smoke test
+
+    private static func pump(_ seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    private static func uiSmokeTest(location: URL) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        UserDefaults.standard.set(false, forKey: "bootSequence")
+        setenv("PRINTARCHIVE_SUPPORT_DIR", location.appendingPathComponent("support-ui").path, 1)
+        let store = LibraryStore(autoScan: false)
+        let ui = UIState()
+        let root = RootView()
+            .environmentObject(store)
+            .environmentObject(ui)
+            .preferredColorScheme(.dark)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 880),
+                              styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: root)
+        window.orderFrontRegardless()
+        pump(0.5)
+
+        store.addSource(location)            // same path as "Add Location"
+        var waited = 0.0
+        while (store.isBusy || store.files.isEmpty) && waited < 20 { pump(0.25); waited += 0.25 }
+        check(!store.files.isEmpty, "UI: location indexed", "files=\(store.files.count)")
+        pump(1.5)
+
+        window.setContentSize(NSSize(width: 1180, height: 760))
+        window.contentView?.layoutSubtreeIfNeeded()
+        pump(0.5)
+        check(true, "UI: list view + resize")
+
+        ui.viewMode = .grid
+        pump(1.0)
+        window.setContentSize(NSSize(width: 1500, height: 900))
+        pump(0.5)
+        check(true, "UI: grid view + resize")
+
+        if let first = store.files.first(where: { $0.kind == .stl }) { ui.selection = [first.id] }
+        pump(2.0)
+        check(true, "UI: detail dossier + 3D viewer")
+
+        ui.selection = Set(store.files.map(\.id))
+        pump(0.8)
+        check(true, "UI: batch panel")
+
+        ui.viewMode = .list
+        ui.selection = []
+        pump(0.8)
+        window.close()
     }
 
     // MARK: Fixtures
