@@ -20,6 +20,7 @@ A native macOS (SwiftUI + SceneKit) organizer for 3D print files. It indexes the
 - **Drag & drop to classify.** Drop files onto a category to file them there, or onto a tag to tag them.
 - **Status:** Unprinted / Queued / Printed / Failed. **Favorites** and a **5-step rating**.
 - **Field notes** for each file, plus **provenance**: title, creator, license and source URL (with a button that opens the page).
+- **Batch editing:** select several files (⌘-click, ⇧-click, ⌘A in the list, or the ☑ *select all shown* button), or **click a folder in the sidebar** to edit everything inside it, with an option to include subfolders. You can apply a print date (one run logged per file), append, replace or clear notes, set category, status, rating and favorite, add or remove tags, and set creator, license and source. Every batch change can be undone with ⌘Z.
 - **Finder tag sync:** write your tags to Finder tags, or import Finder tags, so Spotlight sees them too.
 
 ### Move files & folders from inside the app

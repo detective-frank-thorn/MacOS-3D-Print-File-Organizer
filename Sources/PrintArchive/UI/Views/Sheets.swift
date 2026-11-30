@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 // MARK: - Log a print run
 
@@ -126,7 +127,7 @@ struct LogPrintSheet: View {
         log.material = log.material.trimmingCharacters(in: .whitespacesAndNewlines)
         UserDefaults.standard.set(log.printer, forKey: "lastPrinter")
         UserDefaults.standard.set(log.material, forKey: "lastMaterial")
-        store.addLog(log, to: request.fileIDs)
+        store.addLog(log, to: request.fileIDs, undoManager: NSApp.mainWindow?.undoManager)
         dismiss()
     }
 }

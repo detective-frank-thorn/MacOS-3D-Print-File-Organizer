@@ -205,6 +205,24 @@ struct PrintFile: Identifiable, Codable, Hashable, Sendable {
     var displayName: String { title.isEmpty ? fileName : title }
 }
 
+extension PrintFile {
+    /// Copies the user-editable metadata (not path, size or scan state) from another record.
+    /// Used by batch undo so restoring notes never moves a file's path backwards.
+    mutating func restoreMetadata(from old: PrintFile) {
+        categoryID = old.categoryID
+        tags = old.tags
+        notes = old.notes
+        title = old.title
+        creator = old.creator
+        license = old.license
+        sourceURL = old.sourceURL
+        rating = old.rating
+        isFavorite = old.isFavorite
+        status = old.status
+        printLogs = old.printLogs
+    }
+}
+
 // Decoder lives in an extension so the memberwise initializer is kept.
 // Every field uses decodeIfPresent so older library files keep loading as fields are added.
 extension PrintFile {

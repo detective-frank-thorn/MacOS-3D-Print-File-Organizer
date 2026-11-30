@@ -690,6 +690,52 @@ final class LibraryStore: ObservableObject {
         message = "PATH COPIED"
     }
 
+    // MARK: - Batch editing (undoable)
+
+    /// Files inside a folder, optionally including subfolders.
+    func fileIDs(inFolder path: String, recursive: Bool) -> [UUID] {
+        let prefix = path.hasSuffix("/") ? path : path + "/"
+        return files.filter { f in
+            guard f.path.hasPrefix(prefix) else { return false }
+            return recursive || !f.path.dropFirst(prefix.count).contains("/")
+        }.map(\.id)
+    }
+
+    /// Applies `change` to every file and registers an undo that restores their metadata.
+    func batch(_ ids: [UUID], _ actionName: String, undoManager: UndoManager?, _ change: (inout PrintFile) -> Void) {
+        let before = ids.compactMap { file($0) }
+        guard !before.isEmpty else { return }
+        mutate(ids, change)
+        registerRestore(before, actionName: actionName, undoManager: undoManager)
+        message = "\(actionName.uppercased()) → \(before.count) OBJECT\(before.count == 1 ? "" : "S")"
+    }
+
+    private func registerRestore(_ records: [PrintFile], actionName: String, undoManager: UndoManager?) {
+        guard let undoManager, !records.isEmpty else { return }
+        undoManager.registerUndo(withTarget: self) { store in
+            let current = records.compactMap { store.file($0.id) }
+            let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            store.mutate(records.map(\.id)) { f in
+                if let old = byID[f.id] { f.restoreMetadata(from: old) }
+            }
+            store.registerRestore(current, actionName: actionName, undoManager: undoManager)
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    func appendNotes(_ text: String, to ids: [UUID], undoManager: UndoManager?) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        batch(ids, "Append Notes", undoManager: undoManager) { f in
+            f.notes = f.notes.isEmpty ? clean : f.notes + "\n" + clean
+        }
+    }
+
+    func replaceNotes(_ text: String, on ids: [UUID], undoManager: UndoManager?) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        batch(ids, clean.isEmpty ? "Clear Notes" : "Replace Notes", undoManager: undoManager) { $0.notes = clean }
+    }
+
     // MARK: - Classification
 
     func setCategory(_ ids: [UUID], _ category: UUID?) { mutate(ids) { $0.categoryID = category } }
@@ -745,7 +791,9 @@ final class LibraryStore: ObservableObject {
 
     // MARK: - Print logs
 
-    func addLog(_ log: PrintLog, to ids: [UUID]) {
+    func addLog(_ log: PrintLog, to ids: [UUID], undoManager: UndoManager? = nil) {
+        let before = ids.compactMap { file($0) }
+        defer { registerRestore(before, actionName: "Log Print Run", undoManager: undoManager) }
         mutate(ids) { f in
             var entry = log
             entry.id = UUID()
@@ -759,7 +807,7 @@ final class LibraryStore: ObservableObject {
         }
         if !log.printer.isEmpty && !knownPrinters.contains(log.printer) { knownPrinters.append(log.printer) }
         if !log.material.isEmpty && !knownMaterials.contains(log.material) { knownMaterials.append(log.material) }
-        message = "PRINT RUN LOGGED"
+        message = ids.count == 1 ? "PRINT RUN LOGGED" : "PRINT RUN LOGGED FOR \(ids.count) OBJECTS"
     }
 
     func deleteLog(_ logID: UUID, from fileID: UUID) {

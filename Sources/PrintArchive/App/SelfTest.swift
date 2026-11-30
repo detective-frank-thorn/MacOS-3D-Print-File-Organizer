@@ -110,6 +110,37 @@ enum SelfTest {
         undo.undo()
         check(fm.fileExists(atPath: movable.path) && store.file(record.id)?.path == movable.path, "undo move")
 
+        // Batch editing: folder lookup, notes, print log, undo
+        let sub = src.appendingPathComponent("nested", isDirectory: true)
+        try? fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        let a = PrintFile(path: src.appendingPathComponent("a.stl").path, notes: "old note")
+        let b = PrintFile(path: src.appendingPathComponent("b.stl").path)
+        let c = PrintFile(path: sub.appendingPathComponent("c.stl").path)
+        store.files = [a, b, c]
+        let flat = Set(store.fileIDs(inFolder: src.path, recursive: false))
+        let deep = Set(store.fileIDs(inFolder: src.path, recursive: true))
+        check(flat == [a.id, b.id] && deep == [a.id, b.id, c.id], "folder file lookup (flat / recursive)")
+        let bu = UndoManager()
+        bu.groupsByEvent = false
+        let all = [a.id, b.id, c.id]
+        bu.beginUndoGrouping(); store.appendNotes("printed at 0.2mm", to: all, undoManager: bu); bu.endUndoGrouping()
+        check(store.file(a.id)?.notes == "old note\nprinted at 0.2mm" && store.file(b.id)?.notes == "printed at 0.2mm",
+              "batch append notes")
+        bu.beginUndoGrouping(); store.replaceNotes("same for all", on: all, undoManager: bu); bu.endUndoGrouping()
+        check(all.allSatisfy { store.file($0)?.notes == "same for all" }, "batch replace notes")
+        var log = PrintLog()
+        log.date = Date(timeIntervalSince1970: 1_700_000_000)
+        bu.beginUndoGrouping(); store.addLog(log, to: all, undoManager: bu); bu.endUndoGrouping()
+        check(all.allSatisfy { store.file($0)?.printCount == 1 && store.file($0)?.status == .printed }, "batch log print date")
+        bu.undo()
+        check(all.allSatisfy { store.file($0)?.printCount == 0 }, "undo batch log")
+        bu.undo()
+        check(store.file(a.id)?.notes == "old note\nprinted at 0.2mm", "undo batch replace")
+        bu.undo()
+        check(store.file(a.id)?.notes == "old note" && store.file(b.id)?.notes == "", "undo batch append")
+        bu.redo()
+        check(store.file(b.id)?.notes == "printed at 0.2mm", "redo batch append")
+
         // UI smoke test: host the real window, index a location, exercise list/grid/detail + resize.
         uiSmokeTest(location: work)
 
@@ -167,6 +198,11 @@ enum SelfTest {
         ui.selection = Set(store.files.map(\.id))
         pump(0.8)
         check(true, "UI: batch panel")
+
+        ui.sidebar = .folder(location.path)
+        ui.selection = []
+        pump(0.8)
+        check(true, "UI: folder batch panel")
 
         ui.viewMode = .list
         ui.selection = []

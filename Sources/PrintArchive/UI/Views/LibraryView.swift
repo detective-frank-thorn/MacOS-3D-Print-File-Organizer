@@ -10,7 +10,8 @@ struct LibraryView: View {
     var body: some View {
         let items = FilterEngine.apply(store: store, ui: ui)
         VStack(spacing: 0) {
-            LibraryHeader(count: items.count, totalBytes: items.reduce(Int64(0)) { $0 + $1.fileSize })
+            LibraryHeader(count: items.count, totalBytes: items.reduce(Int64(0)) { $0 + $1.fileSize },
+                          selectAll: { ui.selection = Set(items.map(\.id)) })
             Rectangle().fill(Theme.line).frame(height: 1)
             if items.isEmpty {
                 EmptyLibraryState()
@@ -41,6 +42,7 @@ struct LibraryView: View {
 struct LibraryHeader: View {
     let count: Int
     let totalBytes: Int64
+    var selectAll: () -> Void = {}
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var ui: UIState
 
@@ -102,6 +104,8 @@ struct LibraryHeader: View {
                 .fixedSize()
                 .help("Sort")
 
+                IconButton(symbol: "checklist", color: Theme.amber, help: "Select all shown (then edit them together)") { selectAll() }
+                    .disabled(count == 0)
                 IconButton(symbol: "list.bullet", color: ui.viewMode == .list ? Theme.amber : Theme.textDim, help: "List (⌘1)") { ui.viewMode = .list }
                 IconButton(symbol: "square.grid.2x2", color: ui.viewMode == .grid ? Theme.amber : Theme.textDim, help: "Grid (⌘2)") { ui.viewMode = .grid }
                 IconButton(symbol: "arrow.clockwise", color: Theme.cyan, help: "Rescan locations (⌘R)") { store.rescanAll() }

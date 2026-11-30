@@ -4,6 +4,7 @@ import AppKit
 struct DetailView: View {
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var ui: UIState
+    @AppStorage("folderIncludeSubfolders") private var includeSubfolders = true
 
     var body: some View {
         let ids = ui.selection.filter { store.file($0) != nil }
@@ -12,6 +13,10 @@ struct DetailView: View {
                 FileDossier(id: id).id(id)
             } else if ids.count > 1 {
                 BatchPanel(ids: Array(ids))
+            } else if case .folder(let path)? = ui.sidebar {
+                // Clicking a folder with nothing selected edits everything in it.
+                BatchPanel(ids: store.fileIDs(inFolder: path, recursive: includeSubfolders), scope: .folder(path))
+                    .id(path)
             } else {
                 IdlePanel()
             }
@@ -425,90 +430,314 @@ struct PrintLogPanel: View {
     }
 }
 
-// MARK: - Batch panel
+// MARK: - Batch panel (multi-select or a whole folder)
+
+enum BatchScope: Equatable {
+    case selection
+    case folder(String)
+}
 
 struct BatchPanel: View {
     let ids: [UUID]
+    var scope: BatchScope = .selection
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var ui: UIState
     @Environment(\.undoManager) private var undoManager
+    @AppStorage("folderIncludeSubfolders") private var includeSubfolders = true
+
     @State private var newTag = ""
+    @State private var notesDraft = ""
+    @State private var printDate = Date()
+    @State private var creator = ""
+    @State private var license = ""
+    @State private var source = ""
+    @State private var confirmReplaceNotes = false
+    @State private var confirmClearHistory = false
 
     var body: some View {
         let files = ids.compactMap { store.file($0) }
         let commonTags = files.dropFirst().reduce(Set(files.first?.tags ?? [])) { $0.intersection($1.tags) }
+        let withNotes = files.filter { !$0.notes.isEmpty }.count
+        let runs = files.reduce(0) { $0 + $1.printCount }
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("BATCH OPERATION").hudLabel(Theme.textDim, size: 8)
-                    Text("\(files.count) OBJECTS SELECTED")
-                        .font(Theme.mono(15, .bold))
-                        .foregroundStyle(Theme.amber)
-                        .glow(Theme.amber, radius: 6)
-                    Text(Fmt.bytes(files.reduce(Int64(0)) { $0 + $1.fileSize }) + " TOTAL")
-                        .hudLabel(Theme.cyan, size: 9)
-                }
+                header(files)
 
-                // contact sheet
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 54), spacing: 4)], spacing: 4) {
-                    ForEach(files.prefix(24)) { f in
-                        ThumbnailView(file: f, size: 54)
-                            .background(Theme.void)
-                            .overlay(Rectangle().stroke(Theme.line, lineWidth: 1))
-                    }
-                }
+                if files.isEmpty {
+                    Text("NO INDEXED FILES IN THIS FOLDER").hudLabel(Theme.textDim, size: 9)
+                } else {
+                    contactSheet(files)
 
-                HUDPanel(title: "RELOCATE") {
-                    HStack {
-                        Button("MOVE ALL TO…") { store.promptMoveFiles(ids, undoManager: undoManager) }
-                            .buttonStyle(HUDButtonStyle(filled: true))
-                        Button("REVEAL") { store.reveal(ids) }.buttonStyle(HUDButtonStyle())
-                        Button("OPEN") { store.open(ids) }.buttonStyle(HUDButtonStyle())
-                    }
-                }
-
-                HUDPanel(title: "CLASSIFY") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Menu("SET CATEGORY") {
-                            Button("None") { store.setCategory(ids, nil) }
-                            ForEach(store.categories) { c in Button(c.name) { store.setCategory(ids, c.id) } }
+                    // Print run — date first, since that's the common batch job
+                    HUDPanel(title: "PRINT RUN", code: "\(runs) ON RECORD", accent: Theme.cyan) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Text("PRINTED").hudLabel(Theme.textDim, size: 8).frame(width: 62, alignment: .leading)
+                                DatePicker("", selection: $printDate).labelsHidden()
+                            }
+                            HStack(spacing: 6) {
+                                Button("LOG RUN ON THIS DATE") { quickLog() }
+                                    .buttonStyle(HUDButtonStyle(color: Theme.cyan, filled: true))
+                                Button("DETAILED LOG…") { ui.logRequest = LogRequest(fileIDs: ids) }
+                                    .buttonStyle(HUDButtonStyle(color: Theme.cyan))
+                            }
+                            Text("Adds one run per file, with your last printer and material.")
+                                .font(Theme.mono(9)).foregroundStyle(Theme.textDim)
+                            if runs > 0 {
+                                Button("CLEAR PRINT HISTORY…") { confirmClearHistory = true }
+                                    .buttonStyle(HUDButtonStyle(color: Theme.magenta))
+                            }
                         }
-                        .fixedSize()
-                        Menu("SET STATUS") {
-                            ForEach(PrintStatus.allCases) { s in Button(s.label) { store.setStatus(ids, s) } }
-                        }
-                        .fixedSize()
-                        Button(files.allSatisfy(\.isFavorite) ? "REMOVE FAVORITE" : "MARK FAVORITE") { store.toggleFavorite(ids) }
-                            .buttonStyle(HUDButtonStyle())
                     }
-                }
 
-                HUDPanel(title: "TAGS", accent: Theme.cyan) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if !commonTags.isEmpty {
-                            Text("SHARED BY ALL").hudLabel(Theme.textDim, size: 8)
-                            FlowLayout(spacing: 6) {
-                                ForEach(commonTags.sorted(), id: \.self) { t in
-                                    TagChip(tag: t) { store.removeTag(t, from: ids) }
+                    // Notes
+                    HUDPanel(title: "FIELD NOTES", code: withNotes > 0 ? "\(withNotes) HAVE NOTES" : nil) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextEditor(text: $notesDraft)
+                                .font(Theme.mono(11))
+                                .foregroundStyle(Theme.text)
+                                .scrollContentBackground(.hidden)
+                                .padding(6)
+                                .frame(minHeight: 70)
+                                .background(Theme.void.opacity(0.8))
+                                .overlay(Rectangle().stroke(Theme.line, lineWidth: 1))
+                            HStack(spacing: 6) {
+                                Button("APPEND TO ALL") {
+                                    store.appendNotes(notesDraft, to: ids, undoManager: undoManager)
+                                    notesDraft = ""
+                                }
+                                .buttonStyle(HUDButtonStyle(filled: true))
+                                .disabled(notesDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                Button("REPLACE ALL") {
+                                    if withNotes > 0 { confirmReplaceNotes = true } else { replaceNotes() }
+                                }
+                                .buttonStyle(HUDButtonStyle())
+                                .disabled(notesDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                Spacer()
+                                if withNotes > 0 {
+                                    Button("CLEAR") { notesDraft = ""; confirmReplaceNotes = true }
+                                        .buttonStyle(HUDButtonStyle(color: Theme.magenta))
                                 }
                             }
                         }
-                        HUDTextField(placeholder: "ADD TAG TO ALL + RETURN", text: $newTag, symbol: "tag") {
-                            for t in newTag.split(separator: ",") { store.addTag(String(t), to: ids) }
-                            newTag = ""
+                    }
+
+                    // Classification
+                    HUDPanel(title: "CLASSIFICATION") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Text("CATEGORY").hudLabel(Theme.textDim, size: 8).frame(width: 62, alignment: .leading)
+                                Menu(commonCategoryLabel(files)) {
+                                    Button("None") { apply("Set Category") { $0.categoryID = nil } }
+                                    Divider()
+                                    ForEach(store.categories) { c in
+                                        Button(c.name) { apply("Set Category") { $0.categoryID = c.id } }
+                                    }
+                                }
+                                .fixedSize()
+                            }
+                            HStack(spacing: 8) {
+                                Text("STATUS").hudLabel(Theme.textDim, size: 8).frame(width: 62, alignment: .leading)
+                                ForEach(PrintStatus.allCases) { s in
+                                    let all = files.allSatisfy { $0.status == s }
+                                    Button(s.label) { apply("Set Status") { $0.status = s } }
+                                        .buttonStyle(HUDButtonStyle(color: Theme.color(for: s), filled: all))
+                                }
+                            }
+                            HStack(spacing: 8) {
+                                Text("RATING").hudLabel(Theme.textDim, size: 8).frame(width: 62, alignment: .leading)
+                                RatingControl(rating: Binding(
+                                    get: { files.allSatisfy { $0.rating == files.first?.rating } ? (files.first?.rating ?? 0) : 0 },
+                                    set: { value in apply("Set Rating") { $0.rating = value } }
+                                ))
+                                if !files.allSatisfy({ $0.rating == files.first?.rating }) {
+                                    Text("MIXED").hudLabel(Theme.textDim, size: 8)
+                                }
+                            }
+                            HStack(spacing: 8) {
+                                Text("FAVORITE").hudLabel(Theme.textDim, size: 8).frame(width: 62, alignment: .leading)
+                                let allFav = files.allSatisfy(\.isFavorite)
+                                Button(allFav ? "★ REMOVE FROM ALL" : "☆ MARK ALL") {
+                                    apply(allFav ? "Remove Favorite" : "Mark Favorite") { $0.isFavorite = !allFav }
+                                }
+                                .buttonStyle(HUDButtonStyle())
+                            }
                         }
                     }
-                }
 
-                HUDPanel(title: "PRINT LOG") {
-                    Button("+ LOG RUN FOR ALL \(files.count)") { ui.logRequest = LogRequest(fileIDs: ids) }
-                        .buttonStyle(HUDButtonStyle(color: Theme.cyan))
+                    // Tags
+                    HUDPanel(title: "TAGS", accent: Theme.cyan) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if !commonTags.isEmpty {
+                                Text("SHARED BY ALL").hudLabel(Theme.textDim, size: 8)
+                                FlowLayout(spacing: 6) {
+                                    ForEach(commonTags.sorted(), id: \.self) { t in
+                                        TagChip(tag: t) { apply("Remove Tag") { f in f.tags.removeAll { $0 == t } } }
+                                    }
+                                }
+                            }
+                            HUDTextField(placeholder: "ADD TAGS TO ALL (COMMA SEPARATED) + RETURN", text: $newTag, symbol: "tag") {
+                                addTags(newTag)
+                                newTag = ""
+                            }
+                            let suggestions = store.allTags.filter { !commonTags.contains($0) && (newTag.isEmpty || $0.hasPrefix(newTag.lowercased())) }.prefix(10)
+                            if !suggestions.isEmpty {
+                                FlowLayout(spacing: 5) {
+                                    ForEach(Array(suggestions), id: \.self) { t in
+                                        Button("+" + t) { addTags(t); newTag = "" }
+                                            .buttonStyle(.plain)
+                                            .font(Theme.mono(9))
+                                            .foregroundStyle(Theme.textDim)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Provenance — only filled fields are applied
+                    HUDPanel(title: "PROVENANCE") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            LabeledField(label: "CREATOR", text: $creator, placeholder: placeholder(files.map(\.creator)))
+                            LabeledField(label: "LICENSE", text: $license, placeholder: placeholder(files.map(\.license)))
+                            LabeledField(label: "SOURCE", text: $source, placeholder: placeholder(files.map(\.sourceURL)))
+                            HStack {
+                                Text("Only filled-in fields are applied.").font(Theme.mono(9)).foregroundStyle(Theme.textDim)
+                                Spacer()
+                                Button("APPLY TO ALL") { applyProvenance() }
+                                    .buttonStyle(HUDButtonStyle(filled: true))
+                                    .disabled([creator, license, source].allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty })
+                            }
+                        }
+                    }
+
+                    HUDPanel(title: "RELOCATE") {
+                        HStack {
+                            Button("MOVE ALL TO…") { store.promptMoveFiles(ids, undoManager: undoManager) }
+                                .buttonStyle(HUDButtonStyle(filled: true))
+                            Button("REVEAL") { store.reveal(ids) }.buttonStyle(HUDButtonStyle())
+                            Button("OPEN") { store.open(ids) }.buttonStyle(HUDButtonStyle())
+                        }
+                    }
+
+                    Text("⌘Z UNDOES ANY BATCH CHANGE").hudLabel(Theme.textDim, size: 8)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 30)
             .padding(.bottom, 20)
         }
+        .confirmationDialog(notesDraft.isEmpty ? "Clear notes on \(withNotes) file(s)?" : "Replace notes on \(files.count) file(s)?",
+                            isPresented: $confirmReplaceNotes) {
+            Button(notesDraft.isEmpty ? "Clear Notes" : "Replace Notes", role: .destructive) { replaceNotes() }
+        } message: {
+            Text("\(withNotes) file(s) already have notes. You can undo this with ⌘Z.")
+        }
+        .confirmationDialog("Clear print history for \(files.count) file(s)?", isPresented: $confirmClearHistory) {
+            Button("Clear \(runs) Run(s)", role: .destructive) {
+                apply("Clear Print History") { f in
+                    f.printLogs.removeAll()
+                    if f.status == .printed || f.status == .failed { f.status = .unprinted }
+                }
+            }
+        } message: {
+            Text("You can undo this with ⌘Z.")
+        }
+    }
+
+    // MARK: Pieces
+
+    @ViewBuilder
+    private func header(_ files: [PrintFile]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            switch scope {
+            case .selection:
+                Text("BATCH OPERATION").hudLabel(Theme.textDim, size: 8)
+                Text("\(files.count) OBJECTS SELECTED")
+                    .font(Theme.mono(15, .bold))
+                    .foregroundStyle(Theme.amber)
+                    .glow(Theme.amber, radius: 6)
+            case .folder(let path):
+                Text("FOLDER OPERATION").hudLabel(Theme.textDim, size: 8)
+                Text((path as NSString).lastPathComponent.uppercased())
+                    .font(Theme.mono(15, .bold))
+                    .foregroundStyle(Theme.amber)
+                    .glow(Theme.amber, radius: 6)
+                    .lineLimit(2)
+                Text(path).font(Theme.mono(9)).foregroundStyle(Theme.cyan.opacity(0.8)).lineLimit(2).textSelection(.enabled)
+                Toggle(isOn: $includeSubfolders) { Text("INCLUDE SUBFOLDERS").hudLabel(Theme.textDim, size: 9) }
+                    .toggleStyle(.checkbox)
+            }
+            Text("\(files.count) OBJECT\(files.count == 1 ? "" : "S") · " + Fmt.bytes(files.reduce(Int64(0)) { $0 + $1.fileSize }))
+                .hudLabel(Theme.cyan, size: 9)
+        }
+    }
+
+    private func contactSheet(_ files: [PrintFile]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 54), spacing: 4)], spacing: 4) {
+                ForEach(files.prefix(24)) { f in
+                    ThumbnailView(file: f, size: 54)
+                        .background(Theme.void)
+                        .overlay(Rectangle().stroke(Theme.line, lineWidth: 1))
+                        .help(f.fileName)
+                }
+            }
+            if files.count > 24 { Text("+ \(files.count - 24) MORE").hudLabel(Theme.textDim, size: 8) }
+        }
+    }
+
+    private func commonCategoryLabel(_ files: [PrintFile]) -> String {
+        let ids = Set(files.map(\.categoryID))
+        if ids.count > 1 { return "MIXED" }
+        return store.categoryName(ids.first ?? nil).uppercased()
+    }
+
+    private func placeholder(_ values: [String]) -> String {
+        let distinct = Set(values)
+        if distinct.count > 1 { return "MIXED — leave blank to keep" }
+        return distinct.first.flatMap { $0.isEmpty ? nil : $0 } ?? "—"
+    }
+
+    // MARK: Actions
+
+    private func apply(_ name: String, _ change: (inout PrintFile) -> Void) {
+        store.batch(ids, name, undoManager: undoManager, change)
+    }
+
+    private func addTags(_ input: String) {
+        let tags = input.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !tags.isEmpty else { return }
+        apply("Add Tags") { f in
+            for t in tags where !f.tags.contains(t) { f.tags.append(t) }
+            f.tags.sort()
+        }
+    }
+
+    private func quickLog() {
+        var log = PrintLog()
+        log.date = printDate
+        log.printer = UserDefaults.standard.string(forKey: "lastPrinter") ?? store.knownPrinters.first ?? ""
+        log.material = UserDefaults.standard.string(forKey: "lastMaterial") ?? ""
+        store.addLog(log, to: ids, undoManager: undoManager)
+    }
+
+    private func replaceNotes() {
+        store.replaceNotes(notesDraft, on: ids, undoManager: undoManager)
+        notesDraft = ""
+    }
+
+    private func applyProvenance() {
+        let c = creator.trimmingCharacters(in: .whitespacesAndNewlines)
+        let l = license.trimmingCharacters(in: .whitespacesAndNewlines)
+        let u = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        apply("Set Provenance") { f in
+            if !c.isEmpty { f.creator = c }
+            if !l.isEmpty { f.license = l }
+            if !u.isEmpty { f.sourceURL = u }
+        }
+        creator = ""; license = ""; source = ""
     }
 }
 
@@ -531,7 +760,7 @@ struct IdlePanel: View {
             }
             .frame(width: 220)
             Spacer()
-            Text("SELECT · ⌘-CLICK MULTI · DRAG ONTO A FOLDER TO RELOCATE")
+            Text("SELECT · ⌘-CLICK MULTI · CLICK A FOLDER TO EDIT ITS FILES · DRAG ONTO A FOLDER TO RELOCATE")
                 .hudLabel(Theme.textDim, size: 8)
                 .multilineTextAlignment(.center)
                 .padding(.bottom, 16)
